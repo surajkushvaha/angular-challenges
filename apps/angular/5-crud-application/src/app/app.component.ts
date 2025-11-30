@@ -1,49 +1,104 @@
-import { HttpClient } from '@angular/common/http';
-import { Component, inject, OnInit } from '@angular/core';
+import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { randText } from '@ngneat/falso';
+import { AppService } from './app.service';
+import { ItemComponent } from './item.component';
 
 @Component({
-  imports: [],
+  imports: [MatProgressSpinnerModule, ItemComponent],
   selector: 'app-root',
   template: `
-    @for (todo of todos; track todo.id) {
-      {{ todo.title }}
-      <button (click)="update(todo)">Update</button>
+    @if (isError()) {
+      <div class="error">Error: {{ isError() }}</div>
     }
+    @if (isFetching()) {
+      <mat-spinner></mat-spinner>
+    }
+    <section class="list">
+      @for (todo of todos(); track todo.id) {
+        <app-item
+          [title]="todo.title"
+          [isError]="todo.error"
+          [isUpdating]="todo.isUpdating"
+          (onDelete)="delete(todo)"
+          (onUpdate)="update(todo)"></app-item>
+      }
+    </section>
   `,
-  styles: [],
+  styles: [
+    `
+      .list {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        padding: 1rem;
+      }
+      .todo-item {
+        display: flex !important;
+        justify-content: space-between !important;
+        align-items: center !important;
+        padding: 0.5rem !important;
+        border: 1px solid #ccc !important;
+        border-radius: 4px !important;
+      }
+    `,
+  ],
 })
 export class AppComponent implements OnInit {
-  private http = inject(HttpClient);
+  appService = inject(AppService);
 
-  todos!: any[];
+  #todos = this.appService.todos;
+  todos = computed(() => this.#todos());
+  isFetching = signal(false);
+  isUpdating = signal<number | null>(null);
+  isError = signal<string | null | undefined>(null);
 
   ngOnInit(): void {
-    this.http
-      .get<any[]>('https://jsonplaceholder.typicode.com/todos')
-      .subscribe((todos) => {
-        this.todos = todos;
-      });
+    this.appService.fetchTodos(
+      (isLoading) => this.isFetching.set(isLoading),
+      (error) => this.isError.set('Failed to fetch todos: ' + error.message),
+    );
   }
 
+  delete(todo: any) {
+    this.appService.deleteTodo(
+      todo,
+      (isLoading) =>
+        this.#todos.update((todos) =>
+          todos.map((t) =>
+            t.id === todo.id ? { ...t, isUpdating: isLoading } : t,
+          ),
+        ),
+      (error) =>
+        this.#todos.update((todos) =>
+          todos.map((t) =>
+            t.id === todo.id
+              ? { ...t, error: 'Failed to delete todo: ' + error.message }
+              : t,
+          ),
+        ),
+    );
+  }
   update(todo: any) {
-    this.http
-      .put<any>(
-        `https://jsonplaceholder.typicode.com/todos/${todo.id}`,
-        JSON.stringify({
-          todo: todo.id,
-          title: randText(),
-          body: todo.body,
-          userId: todo.userId,
-        }),
-        {
-          headers: {
-            'Content-type': 'application/json; charset=UTF-8',
-          },
-        },
-      )
-      .subscribe((todoUpdated: any) => {
-        this.todos[todoUpdated.id - 1] = todoUpdated;
-      });
+    this.appService.updateTodo(
+      {
+        ...todo,
+        title: randText(),
+      },
+      (isLoading) =>
+        this.#todos.update((todos) =>
+          todos.map((t) =>
+            t.id === todo.id ? { ...t, isUpdating: isLoading } : t,
+          ),
+        ),
+      (error) =>
+        this.#todos.update((todos) =>
+          todos.map((t) =>
+            t.id === todo.id
+              ? { ...t, error: 'Failed to update todo: ' + error.message }
+              : t,
+          ),
+        ),
+    );
   }
 }
